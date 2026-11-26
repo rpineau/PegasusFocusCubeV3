@@ -120,7 +120,7 @@ int CPegasusFocusCubeV3::haltFocuser()
 	m_sLogFile.flush();
 #endif
 
-    nErr = deviceCommand("FH\n", sResp, SERIAL_BUFFER_SIZE);
+    nErr = deviceCommand("FH\n", sResp);
 	m_bAbborted = true;
 	
 	return nErr;
@@ -150,7 +150,7 @@ int CPegasusFocusCubeV3::gotoPosition(int nPos)
 #endif
 
 	ssCmd << "FM:" << nPos << std::endl;
-	nErr = deviceCommand(ssCmd.str(), sResp, SERIAL_BUFFER_SIZE);
+	nErr = deviceCommand(ssCmd.str(), sResp);
     m_nTargetPos = nPos;
 
     return nErr;
@@ -217,7 +217,7 @@ int CPegasusFocusCubeV3::isMotorMoving(bool &bMoving)
 	m_sLogFile.flush();
 #endif
 
-    nErr = deviceCommand("FI\n", sResp, SERIAL_BUFFER_SIZE);
+    nErr = deviceCommand("FI\n", sResp);
     if(nErr)
         return nErr;
 
@@ -247,7 +247,7 @@ int CPegasusFocusCubeV3::getDeviceType(int &nDevice)
 	m_sLogFile.flush();
 #endif
 
-	nErr = deviceCommand("F#\n", sResp, SERIAL_BUFFER_SIZE);
+	nErr = deviceCommand("F#\n", sResp);
     if(nErr)
         return nErr;
 
@@ -274,7 +274,7 @@ int CPegasusFocusCubeV3::getConsolidatedStatus()
 	m_sLogFile.flush();
 #endif
 
-    nErr = deviceCommand("FA\n", sResp, SERIAL_BUFFER_SIZE);
+	nErr = deviceCommand("FA\n", sResp);
     if(nErr)
         return nErr;
 
@@ -295,7 +295,7 @@ int CPegasusFocusCubeV3::getConsolidatedStatus()
 #endif
 
 
-	if(m_svParsedRespForA[fSTATUS].find("FC#") != std::string::npos) {
+	if(m_svParsedRespForA[fSTATUS].find("FC3") != std::string::npos) {
         m_globalStatus.bReady = true;
     }
     else {
@@ -333,15 +333,20 @@ int CPegasusFocusCubeV3::getMotoMaxSpeed(int &nSpeed)
 	m_sLogFile << "["<<getTimeStamp()<<"]"<< " [" << __func__ << "] Called." << std::endl;
 	m_sLogFile.flush();
 #endif
+	nSpeed = 0;
 
-    nErr = deviceCommand("SP\n", sResp, SERIAL_BUFFER_SIZE);
+    nErr = deviceCommand("SP\n", sResp);
     if(nErr)
         return nErr;
 
     // parse response
     svParsedResp.clear();
     nErr = parseResp(sResp, svParsedResp);
-	nSpeed = std::stoi(svParsedResp[1]);
+	if(svParsedResp.size()>1)
+		nSpeed = std::stoi(svParsedResp[1]);
+	else if(svParsedResp.size())
+		nSpeed = std::stoi(svParsedResp[0]);
+
 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
 	m_sLogFile << "["<<getTimeStamp()<<"]"<< " [" << __func__ << "] nSpeed = " << nSpeed << std::endl;
 	m_sLogFile.flush();
@@ -367,7 +372,7 @@ int CPegasusFocusCubeV3::setMotoMaxSpeed(int nSpeed)
 #endif
 
 	ssCmd << "FS:" << nSpeed << std::endl;
-    nErr = deviceCommand(ssCmd.str(), sResp, SERIAL_BUFFER_SIZE);
+    nErr = deviceCommand(ssCmd.str(), sResp);
 
     return nErr;
 }
@@ -407,7 +412,7 @@ int CPegasusFocusCubeV3::setBacklashComp(int nSteps)
 
 
 	ssCmd << "BL:" << nSteps << std::endl;
-    nErr = deviceCommand(ssCmd.str(), sResp, SERIAL_BUFFER_SIZE);
+    nErr = deviceCommand(ssCmd.str(), sResp);
     if(!nErr)
         m_globalStatus.nBacklash = nSteps;
 
@@ -428,7 +433,7 @@ int CPegasusFocusCubeV3::getFirmwareVersion(std::string sFirmareVersion)
 	m_sLogFile.flush();
 #endif
 
-    nErr = deviceCommand("FV\n", sResp, SERIAL_BUFFER_SIZE);
+    nErr = deviceCommand("FV\n", sResp);
     if(nErr)
         return nErr;
 
@@ -593,13 +598,21 @@ int CPegasusFocusCubeV3::getReverseEnable(bool &bEnabled)
 int CPegasusFocusCubeV3::deviceCommand(const std::string sCmd, std::string &sResp, int nTimeout, char cEndOfResponse)
 {
 	int nErr = PLUGIN_OK;
+	int nBytesWaiting = 0;
 	unsigned long  ulBytesWrite;
 	std::string localResp;
-
 	if(!m_bIsConnected)
 		return NOT_CONNECTED;
 
-	m_pSerx->purgeTxRx();
+	nErr = m_pSerx->bytesWaitingRx(nBytesWaiting);
+	if(nBytesWaiting) {
+#if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
+		m_sLogFile << "["<<getTimeStamp()<<"]"<< " [ctrlCommand] calling purgeTxR"<< std::endl;
+		m_sLogFile.flush();
+#endif
+		m_pSerx->purgeTxRx();
+	}
+
 #if defined PLUGIN_DEBUG && PLUGIN_DEBUG >= 2
 	m_sLogFile << "["<<getTimeStamp()<<"]"<< " [" << __func__ << "] Sending : '" << sCmd <<  "'" << std::endl;
 	m_sLogFile.flush();
@@ -711,7 +724,8 @@ int CPegasusFocusCubeV3::readResponse(std::string &sResp, int nTimeout, char cEn
 		nErr = COMMAND_TIMEOUT; // we didn't get an answer.. so timeout
 	}
 	else {
-		*(pszBufPtr-1) = 0; //remove the cEndOfResponse
+		if(ulTotalBytesRead>0)
+			*(pszBufPtr-1) = 0; //remove the cEndOfResponse
 		sResp.assign(pszBuf);
 	}
 	return nErr;
